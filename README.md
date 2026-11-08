@@ -60,6 +60,7 @@ original requirements.
      it open on `admin/classes.php`): student ID + name, then the registration address on the left and,
      after "ยืนยันการรับหนังสือ", a shipping form on the right (recipient name, phone, address;
      "ใช้ที่อยู่เดียวกับที่ลงทะเบียน" copies the registration address). Once per student per ห้องเรียน
+     and round (รอบ); from round 2 on the form starts from the student's previous round
    - `/admin/login.php` — admin backend (username/password, then an emailed OTP code;
      the OTP page can resend it, at most every 2 minutes). The
      dashboard shows, in two columns, only the features the admin has been granted:
@@ -250,12 +251,19 @@ It can be reopened from the same page.
 The textbooks are free; students only confirm the address to ship them to.
 1. **Open it:** on `/admin/classes.php`, click เปิดยืนยันการรับหนังสือ on the class whose books are
    going out. While any class is open, `/` shows the ยืนยันการรับหนังสือ menu. Students of that
-   class (their current ห้องเรียน) confirm on `/books.php`, once each.
+   class (their current ห้องเรียน) confirm on `/books.php`, once each per round (รอบ).
 2. **Follow progress:** `/admin/reports.php` → ยืนยันการรับหนังสือ tab shows the confirmed and
-   not-yet-confirmed counts per class. Click a class for its shipping list. The CSV export is the
-   list for the shipping staff.
+   not-yet-confirmed counts per class and round. Click a class (or one of its rounds) for its
+   shipping list. The CSV export is the list for the shipping staff.
 3. **Close it:** click ปิดยืนยันการรับหนังสือ on the same page. The menu disappears; the report
    and CSV stay available.
+4. **Ship again to the same class (round 2, 3, ...):** with the round closed, click
+   เปิดรอบใหม่ (รอบที่ N) on `/admin/classes.php` (shown once the current round has at least one
+   confirmation). Every student of the class can confirm again; the form starts from their previous
+   round. เปิดรอบที่ N อีกครั้ง reopens the same round instead (for students who missed it).
+
+On a database that predates rounds, apply `migrations/2026-11-book-rounds.sql` (existing
+confirmations become round 1).
 
 On a database that predates this feature, apply `migrations/2026-11-book-confirmations.sql` and add
 `'book_confirm'` to `config.local.php['rate_limit']` (see `config.local.php.example`). Before opening
@@ -325,8 +333,9 @@ Production runs the app as a git checkout of this repo, owned by the web server 
    Migrations are written so the code already running keeps working, so apply them **before** the
    pull: new code may depend on them (e.g. `2026-11-class-start-date-optional.sql` must run before
    the code that stops writing `class_instances.start_date`, `2026-11-class-closed.sql` before
-   the code that reads `class_instances.is_closed`, and `2026-11-book-confirmations.sql` before the
-   code that reads `class_instances.book_confirmation_open`, which every public page queries for its menu).
+   the code that reads `class_instances.is_closed`, `2026-11-book-confirmations.sql` before the
+   code that reads `class_instances.book_confirmation_open`, which every public page queries for its menu,
+   and `2026-11-book-rounds.sql` before the code that reads `book_round` / `round_no`).
    A deploy that adds a `config.local.php` key (e.g. `rate_limit.book_confirm`, `rate_limit.otp_resend`) also needs it added
    to the server's copy. A missing rate-limit key silently means no limit. On a host with Git auto-deploy, which
    publishes on every push, apply them before pushing.

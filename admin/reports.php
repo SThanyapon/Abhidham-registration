@@ -65,13 +65,16 @@ if ($filterClass) {
     $filterLevelId = 0;
     $minLevelSort = (int) $filterClass['sort_order'];
 }
+// Books view only, with a ห้องเรียน chosen: one round (รอบ) of that class (0 = every round).
+$filterRound = $view === 'books' && $filterClass ? max(0, min(255, (int) ($_GET['round'] ?? 0))) : 0;
 
 // Query-string suffix that carries the active filters through sort, export and view links.
-function filterQuery(int $batchId, int $levelId, int $classInstanceId = 0): string
+function filterQuery(int $batchId, int $levelId, int $classInstanceId = 0, int $round = 0): string
 {
     return ($batchId > 0 ? '&batch_id=' . $batchId : '')
         . ($levelId > 0 ? '&level_id=' . $levelId : '')
-        . ($classInstanceId > 0 ? '&class_instance_id=' . $classInstanceId : '');
+        . ($classInstanceId > 0 ? '&class_instance_id=' . $classInstanceId : '')
+        . ($classInstanceId > 0 && $round > 0 ? '&round=' . $round : '');
 }
 
 if ($view !== 'rejected') {
@@ -247,55 +250,71 @@ if ($view === 'approved' && $selectedStudentId === 0) {
     }
 }
 
-// ยืนยันการรับหนังสือ view. $bookSummary: one row per ห้องเรียน that is open for confirmation or has
-// any confirmation, narrowed by รุ่น / ระดับชั้น (the class's level). Its student count is the class's
-// current students plus anyone who confirmed there and has been promoted since.
-// $bookRows: the confirmations themselves (for a chosen ห้องเรียน, or every listed one), also the CSV.
-// $studentBookRows: a chosen student's classes in that set, confirmed or not.
+// ยืนยันการรับหนังสือ view, per round (รอบ, book_confirmations.round_no; class_instances.book_round is
+// the class's current round, open while book_confirmation_open = 1).
+// $bookSummary: one row per ห้องเรียน and round that is open now or has any confirmation, narrowed by
+// รุ่น / ระดับชั้น (the class's level) / ห้องเรียน + รอบ. Its student count is the class's current
+// students plus anyone who confirmed in that round and has been promoted since.
+// $bookRows: the confirmations themselves (for a chosen ห้องเรียน / round, or every listed one), also the CSV.
+// $studentBookRows: a chosen student's classes and rounds in that set, confirmed or not.
 $bookSummary = [];
 $bookRows = [];
 $studentBookRows = [];
 if ($view === 'books') {
     $stmt = $mysqli->prepare(
-        "SELECT ci.id, ci.batch_id, ci.book_confirmation_open, cl.name AS level_name, b.batch_no, b.name AS batch_name,
-                (SELECT COUNT(*) FROM book_confirmations bc WHERE bc.class_instance_id = ci.id) AS confirmed_count,
+        "SELECT ci.id, ci.batch_id, r.round_no, (ci.book_confirmation_open = 1 AND ci.book_round = r.round_no) AS round_open,
+                cl.name AS level_name, b.batch_no, b.name AS batch_name,
+                (SELECT COUNT(*) FROM book_confirmations bc
+                  WHERE bc.class_instance_id = ci.id AND bc.round_no = r.round_no) AS confirmed_count,
                 (SELECT COUNT(*) FROM students s
                   WHERE s.status = 'approved' AND s.batch_id = ci.batch_id
                     AND (s.current_class_level_id = ci.class_level_id
                          OR EXISTS (SELECT 1 FROM book_confirmations bc
-                                    WHERE bc.class_instance_id = ci.id AND bc.student_id = s.id))) AS student_count
-         FROM class_instances ci
+                                    WHERE bc.class_instance_id = ci.id AND bc.round_no = r.round_no
+                                      AND bc.student_id = s.id))) AS student_count
+         FROM (SELECT DISTINCT class_instance_id, round_no FROM book_confirmations
+               UNION
+               SELECT id, book_round FROM class_instances WHERE book_confirmation_open = 1) r
+         JOIN class_instances ci ON ci.id = r.class_instance_id
          JOIN class_levels cl ON cl.id = ci.class_level_id
          JOIN batches b ON b.id = ci.batch_id
-         WHERE (ci.book_confirmation_open = 1
-                OR EXISTS (SELECT 1 FROM book_confirmations bc WHERE bc.class_instance_id = ci.id))
-           AND (? = 0 OR ci.id = ?)
+         WHERE (? = 0 OR ci.id = ?)
+           AND (? = 0 OR r.round_no = ?)
            AND (? = 0 OR ci.batch_id = ?)
            AND (? = 0 OR ci.class_level_id = ?)
-         ORDER BY b.batch_no DESC, cl.sort_order"
+         ORDER BY b.batch_no DESC, cl.sort_order, r.round_no DESC"
     );
-    $stmt->bind_param('iiiiii', $filterClassId, $filterClassId, $filterBatchId, $filterBatchId, $filterLevelId, $filterLevelId);
+    $stmt->bind_param(
+        'iiiiiiii',
+        $filterClassId, $filterClassId, $filterRound, $filterRound,
+        $filterBatchId, $filterBatchId, $filterLevelId, $filterLevelId
+    );
     $stmt->execute();
     $bookSummary = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
     $stmt->close();
 
     if ($selectedStudent) {
+        // Rounds the student confirmed in, plus every currently open round of their classes so far.
         $stmt = $mysqli->prepare(
-            "SELECT ci.id AS class_instance_id, ci.book_confirmation_open, cl.name AS class_level_name,
-                    b.batch_no, b.name AS batch_name, bc.id AS confirmation_id, bc.recipient_name, bc.phone,
-                    bc.address, bc.country, bc.province, bc.district, bc.sub_district, bc.postal_code,
-                    bc.same_as_registration, bc.confirmed_at
-             FROM class_instances ci
+            "SELECT ci.id AS class_instance_id, r.round_no,
+                    (ci.book_confirmation_open = 1 AND ci.book_round = r.round_no) AS round_open,
+                    cl.name AS class_level_name, b.batch_no, b.name AS batch_name, bc.id AS confirmation_id,
+                    bc.recipient_name, bc.phone, bc.address, bc.country, bc.province, bc.district,
+                    bc.sub_district, bc.postal_code, bc.same_as_registration, bc.confirmed_at
+             FROM (SELECT class_instance_id, round_no FROM book_confirmations WHERE student_id = ?
+                   UNION
+                   SELECT id, book_round FROM class_instances WHERE book_confirmation_open = 1) r
+             JOIN class_instances ci ON ci.id = r.class_instance_id
              JOIN class_levels cl ON cl.id = ci.class_level_id
              JOIN batches b ON b.id = ci.batch_id
-             LEFT JOIN book_confirmations bc ON bc.class_instance_id = ci.id AND bc.student_id = ?
+             LEFT JOIN book_confirmations bc
+                    ON bc.class_instance_id = ci.id AND bc.round_no = r.round_no AND bc.student_id = ?
              WHERE ci.batch_id = ? AND cl.sort_order <= ?
-               AND (ci.book_confirmation_open = 1 OR bc.id IS NOT NULL)
-             ORDER BY cl.sort_order"
+             ORDER BY cl.sort_order, r.round_no"
         );
         $levelSort = (int) $selectedStudent['level_sort'];
         $studentBatchId = (int) $selectedStudent['batch_id'];
-        $stmt->bind_param('iii', $selectedStudentId, $studentBatchId, $levelSort);
+        $stmt->bind_param('iiii', $selectedStudentId, $selectedStudentId, $studentBatchId, $levelSort);
         $stmt->execute();
         $studentBookRows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
         $stmt->close();
@@ -309,11 +328,16 @@ if ($view === 'books') {
              JOIN class_levels cl ON cl.id = ci.class_level_id
              JOIN batches b ON b.id = ci.batch_id
              WHERE (? = 0 OR ci.id = ?)
+               AND (? = 0 OR bc.round_no = ?)
                AND (? = 0 OR ci.batch_id = ?)
                AND (? = 0 OR ci.class_level_id = ?)
-             ORDER BY b.batch_no DESC, cl.sort_order, LENGTH(s.student_no), s.student_no"
+             ORDER BY b.batch_no DESC, cl.sort_order, bc.round_no DESC, LENGTH(s.student_no), s.student_no"
         );
-        $stmt->bind_param('iiiiii', $filterClassId, $filterClassId, $filterBatchId, $filterBatchId, $filterLevelId, $filterLevelId);
+        $stmt->bind_param(
+            'iiiiiiii',
+            $filterClassId, $filterClassId, $filterRound, $filterRound,
+            $filterBatchId, $filterBatchId, $filterLevelId, $filterLevelId
+        );
         $stmt->execute();
         $bookRows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
         $stmt->close();
@@ -322,7 +346,7 @@ if ($view === 'books') {
 
 // Shipping CSV / detail-table columns for a confirmation row (blank parts shown as '-').
 const BOOK_COLUMNS = [
-    'รุ่น', 'ห้องเรียน', 'รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ-นามสกุล (ที่ลงทะเบียน)', 'ชื่อ-นามสกุลผู้รับ',
+    'รุ่น', 'ห้องเรียน', 'รอบที่', 'รหัสนักศึกษา', 'คำนำหน้า', 'ชื่อ-นามสกุล (ที่ลงทะเบียน)', 'ชื่อ-นามสกุลผู้รับ',
     'เบอร์มือถือผู้รับ', 'ที่อยู่', 'ตำบล/แขวง', 'อำเภอ/เขต', 'จังหวัด', 'รหัสไปรษณีย์', 'ประเทศ',
     'ใช้ที่อยู่ที่ลงทะเบียน', 'วันที่ยืนยัน',
 ];
@@ -332,6 +356,7 @@ function bookRowValues(array $row, array $student): array
     return [
         batchLabel($row),
         $row['class_level_name'],
+        (string) (int) $row['round_no'],
         $student['student_no'] ?? '-',
         studentPrefix($student),
         $student['full_name'],
@@ -387,7 +412,9 @@ if ($exportCsv) {
     } elseif ($view === 'books') {
         $filename = $selectedStudent
             ? 'book_shipping_' . preg_replace('/[^A-Za-z0-9]+/', '_', $selectedStudent['student_no'] ?? (string) $selectedStudentId) . '.csv'
-            : ($filterClass ? 'book_shipping_class_' . $filterClassId . '.csv' : 'book_shipping.csv');
+            : ($filterClass
+                ? 'book_shipping_class_' . $filterClassId . ($filterRound > 0 ? '_round_' . $filterRound : '') . '.csv'
+                : 'book_shipping.csv');
     } else {
         $filename = $selectedStudent
             ? 'attendance_' . preg_replace('/[^A-Za-z0-9]+/', '_', $selectedStudent['student_no'] ?? (string) $selectedStudentId) . '.csv'
@@ -502,7 +529,7 @@ if ($exportCsv) {
     exit;
 }
 
-$filters = filterQuery($filterBatchId, $filterLevelId, $filterClassId);
+$filters = filterQuery($filterBatchId, $filterLevelId, $filterClassId, $filterRound);
 // The student list with the current filters and sort, without a selected student.
 $listHref = 'reports.php?view=' . $view . '&sort=' . urlencode($sort) . '&dir=' . $dir . $filters;
 $exportHref = 'reports.php?export=csv&view=' . $view . '&sort=' . urlencode($sort) . '&dir=' . $dir
@@ -517,7 +544,7 @@ $exportHref = 'reports.php?export=csv&view=' . $view . '&sort=' . urlencode($sor
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap">
     <title>รายงานการเข้าเรียน - ระบบลงทะเบียนอภิธรรม</title>
-    <link rel="stylesheet" href="../assets/style.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(styleSheetHref('../')) ?>">
 </head>
 <body class="admin">
     <h1>รายงานการเข้าเรียน</h1>
@@ -609,13 +636,14 @@ $exportHref = 'reports.php?export=csv&view=' . $view . '&sort=' . urlencode($sor
                 <?php else: ?>
                     <div class="table-wrap"><table>
                         <thead>
-                            <tr><th>ห้องเรียน</th><th>สถานะ</th><th>ชื่อ-นามสกุลผู้รับ</th><th>เบอร์มือถือผู้รับ</th><th>ที่อยู่จัดส่ง</th><th>วันที่ยืนยัน</th></tr>
+                            <tr><th>ห้องเรียน</th><th>รอบที่</th><th>สถานะ</th><th>ชื่อ-นามสกุลผู้รับ</th><th>เบอร์มือถือผู้รับ</th><th>ที่อยู่จัดส่ง</th><th>วันที่ยืนยัน</th></tr>
                         </thead>
                         <tbody>
                             <?php foreach ($studentBookRows as $row): ?>
                                 <tr>
                                     <td><?= htmlspecialchars(batchLabel($row) . ' - ' . $row['class_level_name']) ?></td>
-                                    <td><?= $row['book_confirmation_open'] ? 'เปิด' : 'ปิด' ?></td>
+                                    <td><?= (int) $row['round_no'] ?></td>
+                                    <td><?= $row['round_open'] ? 'เปิด' : 'ปิด' ?></td>
                                     <?php if ($row['confirmation_id'] === null): ?>
                                         <td colspan="4">ยังไม่ยืนยัน</td>
                                     <?php else: ?>
@@ -636,7 +664,7 @@ $exportHref = 'reports.php?export=csv&view=' . $view . '&sort=' . urlencode($sor
             <?php else: ?>
                 <div class="table-wrap"><table>
                     <thead>
-                        <tr><th>รุ่น</th><th>ห้องเรียน</th><th>สถานะ</th><th>ยืนยันแล้ว</th><th>ยังไม่ยืนยัน</th><th>นักศึกษาในห้อง</th><th>%</th></tr>
+                        <tr><th>รุ่น</th><th>ห้องเรียน</th><th>รอบที่</th><th>สถานะ</th><th>ยืนยันแล้ว</th><th>ยังไม่ยืนยัน</th><th>นักศึกษาในห้อง</th><th>%</th></tr>
                     </thead>
                     <tbody>
                         <?php foreach ($bookSummary as $row):
@@ -645,7 +673,8 @@ $exportHref = 'reports.php?export=csv&view=' . $view . '&sort=' . urlencode($sor
                             <tr>
                                 <td><?= htmlspecialchars(batchLabel($row)) ?></td>
                                 <td><a href="<?= htmlspecialchars('reports.php?view=books' . filterQuery((int) $row['batch_id'], 0, (int) $row['id'])) ?>"><?= htmlspecialchars($row['level_name']) ?></a></td>
-                                <td><?= $row['book_confirmation_open'] ? 'เปิด' : 'ปิด' ?></td>
+                                <td><a href="<?= htmlspecialchars('reports.php?view=books' . filterQuery((int) $row['batch_id'], 0, (int) $row['id'], (int) $row['round_no'])) ?>">รอบที่ <?= (int) $row['round_no'] ?></a></td>
+                                <td><?= $row['round_open'] ? 'เปิด' : 'ปิด' ?></td>
                                 <td><?= $confirmed ?></td>
                                 <td><?= max(0, $total - $confirmed) ?></td>
                                 <td><?= $total ?></td>
@@ -657,7 +686,11 @@ $exportHref = 'reports.php?export=csv&view=' . $view . '&sort=' . urlencode($sor
             <?php endif; ?>
 
             <?php if ($filterClass): ?>
-                <h2>ผู้ยืนยันการรับหนังสือ: <?= htmlspecialchars(batchLabel($filterClass) . ' - ' . $filterClass['level_name']) ?></h2>
+                <h2>ผู้ยืนยันการรับหนังสือ: <?= htmlspecialchars(batchLabel($filterClass) . ' - ' . $filterClass['level_name']
+                    . ($filterRound > 0 ? ' รอบที่ ' . $filterRound : '')) ?></h2>
+                <?php if ($filterRound > 0): ?>
+                    <p><a href="<?= htmlspecialchars('reports.php?view=books' . filterQuery($filterBatchId, 0, $filterClassId)) ?>">แสดงทุกรอบของห้องเรียนนี้</a></p>
+                <?php endif; ?>
                 <?php if ($bookRows === []): ?>
                     <p>ยังไม่มีผู้ยืนยันการรับหนังสือในห้องเรียนนี้</p>
                 <?php else: ?>
@@ -674,11 +707,12 @@ $exportHref = 'reports.php?export=csv&view=' . $view . '&sort=' . urlencode($sor
                                 <tr>
                                     <td><?= htmlspecialchars($values[2]) ?></td>
                                     <td><?= htmlspecialchars($values[3]) ?></td>
-                                    <td><a href="<?= htmlspecialchars($listHref . '&student_id=' . (int) $row['student_id']) ?>"><?= htmlspecialchars($values[4]) ?></a></td>
-                                    <?php foreach (array_slice($values, 5, 9) as $value): ?>
+                                    <td><?= htmlspecialchars($values[4]) ?></td>
+                                    <td><a href="<?= htmlspecialchars($listHref . '&student_id=' . (int) $row['student_id']) ?>"><?= htmlspecialchars($values[5]) ?></a></td>
+                                    <?php foreach (array_slice($values, 6, 9) as $value): ?>
                                         <td><?= nl2br(htmlspecialchars((string) $value)) ?></td>
                                     <?php endforeach; ?>
-                                    <td><?= htmlspecialchars(formatDateBEShort($values[14])) ?></td>
+                                    <td><?= htmlspecialchars(formatDateBEShort($values[15])) ?></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>

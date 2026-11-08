@@ -33,6 +33,7 @@ mysql -u root -p abhidham_registration < migrations/2026-11-class-start-date-opt
 mysql -u root -p abhidham_registration < migrations/2026-11-class-closed.sql
 mysql -u root -p abhidham_registration < migrations/2026-11-class-level-full-names.sql
 mysql -u root -p abhidham_registration < migrations/2026-11-book-confirmations.sql
+mysql -u root -p abhidham_registration < migrations/2026-11-book-rounds.sql
 
 # Create an admin user (feature numbers: 0=manage admins, 1=batches/classes/schedule, 2=approvals, 3=reports,
 # 4=promotions, 6=CSV import, 7=edit student, 9=backup; 5 is unused; defaults to all 8)
@@ -88,7 +89,9 @@ Every "ลงทะเบียนเลย" (the registration card's link and t
 - `db.php` — sets the PHP timezone to `Asia/Bangkok` (so `date('Y-m-d')` "today" rolls over at
   Thai midnight), `getConfig()` (lazy-loads `config.local.php` into `$GLOBALS`) and `getDbConnection()`
   (lazy mysqli singleton, `MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT`, utf8mb4). Every other include
-  depends on this one. All queries use prepared statements (`bind_param`).
+  depends on this one. All queries use prepared statements (`bind_param`). Also `styleSheetHref($prefix)`:
+  every page links `assets/style.css` through it (`?v=` + file mtime), because the server sends no
+  `Cache-Control` and iOS Safari otherwise keeps an old stylesheet. New pages must use it too.
 - `auth.php` — admin session management (`loginAdmin`/`logoutAdmin`/`currentAdminId`) and **per-feature**
   authorization: `requireAdminLogin()` gates on being logged in and on the account still existing with
   `is_active = 1` (so disabling/deleting an admin in `admin/admins.php` ends their session on the next
@@ -266,17 +269,25 @@ when there's no schedule). `class_instances.start_date` is a legacy nullable col
 **ยืนยันการรับหนังสือ (book shipping).** The books are free, so wording says รับหนังสือ /
 จัดส่งหนังสือ, never สั่งซื้อ/ซื้อ. `admin/classes.php` opens or closes it per ห้องเรียน
 (`class_instances.book_confirmation_open`, `migrations/2026-11-book-confirmations.sql`), for any
-class whatever its `is_closed`. While any class is open, every public page shows the menu link (`publicNav()`) and `index.php` a card. `books.php`
+class whatever its `is_closed`. It runs in numbered rounds (รอบ, `migrations/2026-11-book-rounds.sql`)
+because a class may ship books more than once. `class_instances.book_round` is the current round,
+and `book_confirmation_open` means that round is open. `admin/classes.php` posts `book_action` =
+`close` / `open` (reopen the current round) / `open_next` (`book_round + 1`, opened at once). The
+round always comes from the DB, and a new round is refused while the current one has no confirmation.
+Labels show "(รอบที่ N)" only from round 2 on. While any class is open, every public page shows the menu link (`publicNav()`) and `index.php` a card. `books.php`
 works like this: student ID + name, then the student's current class must be open. The verified
-IDs go into `$_SESSION['book_confirm']`, never hidden fields. The page then shows the registration
+IDs and the round go into `$_SESSION['book_confirm']`, never hidden fields; the submit is refused
+if the round changed or closed meanwhile. The page then shows the registration
 address on the left. The "ยืนยันการรับหนังสือ" button reveals the shipping form on the right
-(recipient name, phone, `addressFields()`). "ใช้ที่อยู่เดียวกับที่ลงทะเบียน" copies the
-registration address client-side. A confirmation is stored once per student per ห้องเรียน
-(`book_confirmations` UNIQUE key; a duplicate-key race is treated as already confirmed) and shown
-read-only afterwards. `same_as_registration` is computed server-side by comparing addresses.
-`admin/reports.php?view=books` shows per-class counts, a per-class shipping list and a per-student
-view. It uses the same four filters, and its CSV is the shipping list (`BOOK_COLUMNS` /
-`bookRowValues()`). It stays available after closing.
+(recipient name, phone, `addressFields()`). From round 2 on it is prefilled from the student's
+latest earlier round of that class (`initialShipping()`). "ใช้ที่อยู่เดียวกับที่ลงทะเบียน" copies the
+registration address client-side. A confirmation is stored once per student per ห้องเรียน and
+round (`book_confirmations.round_no`, UNIQUE key `uq_book_round`; a duplicate-key race is treated
+as already confirmed) and shown read-only afterwards. `same_as_registration` is computed server-side by comparing addresses.
+`admin/reports.php?view=books` shows per-class-and-round counts, a per-class shipping list
+(optionally one round, `&round=`, only together with `class_instance_id`) and a per-student view.
+It uses the same four filters, and its CSV is the shipping list (`BOOK_COLUMNS` /
+`bookRowValues()`, with a รอบที่ column). It stays available after closing.
 
 `admin/import_students.php` (feature 6): CSV-imported students skip approval. They're inserted as
 `approved` with the file's student ID, a batch derived from that ID (all but the last 3 digits) and

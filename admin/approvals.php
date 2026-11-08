@@ -80,7 +80,7 @@ $pending = $mysqli->query(
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap">
     <title>อนุมัติการลงทะเบียน - ระบบลงทะเบียนอภิธรรม</title>
-    <link rel="stylesheet" href="../assets/style.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(styleSheetHref('../')) ?>">
 </head>
 <body class="admin">
     <h1>อนุมัติการลงทะเบียน</h1>

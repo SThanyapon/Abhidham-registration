@@ -23,7 +23,7 @@ $batch = $mysqli->query(
 )->fetch_assoc();
 // The ห้องเรียน with ยืนยันการรับหนังสือ open (admin/classes.php).
 $bookClasses = $mysqli->query(
-    'SELECT cl.name AS level_name, b.batch_no, b.name AS batch_name
+    'SELECT cl.name AS level_name, b.batch_no, b.name AS batch_name, ci.book_round
      FROM class_instances ci
      JOIN class_levels cl ON cl.id = ci.class_level_id
      JOIN batches b ON b.id = ci.batch_id
@@ -52,7 +52,7 @@ if ($showLanding) {
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap">
     <title>ประกาศ - ระบบลงทะเบียนอภิธรรม</title>
-    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(styleSheetHref()) ?>">
 </head>
 <body>
     <h1>ระบบลงทะเบียนพระอภิธรรม</h1>
@@ -98,7 +98,8 @@ if ($showLanding) {
             <p>นักศึกษาปัจจุบัน: เปิดให้ยืนยันที่อยู่สำหรับจัดส่งหนังสือเรียนแล้ว สำหรับชั้นเรียน</p>
             <ul>
                 <?php foreach ($bookClasses as $class): ?>
-                    <li><?= htmlspecialchars(($class['batch_name'] ?: 'รุ่น ' . $class['batch_no']) . ' - ' . $class['level_name']) ?></li>
+                    <li><?= htmlspecialchars(($class['batch_name'] ?: 'รุ่น ' . $class['batch_no']) . ' - ' . $class['level_name']
+                        . ((int) $class['book_round'] > 1 ? ' (รอบที่ ' . (int) $class['book_round'] . ')' : '')) ?></li>
                 <?php endforeach; ?>
             </ul>
             <p><a class="cta-button" href="books.php">ยืนยันการรับหนังสือ</a></p>

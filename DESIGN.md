@@ -186,12 +186,14 @@ CREATE TABLE app_settings (
     setting_value TEXT NOT NULL
 );
 
--- ยืนยันการรับหนังสือ (section 4.4): opened per ห้องเรียน by class_instances.book_confirmation_open;
--- one shipping address per student and class, never edited by the student afterwards
+-- ยืนยันการรับหนังสือ (section 4.4): opened per ห้องเรียน and round (รอบ) by
+-- class_instances.book_confirmation_open (the current round, class_instances.book_round, is open);
+-- one shipping address per student, class and round, never edited by the student afterwards
 CREATE TABLE book_confirmations (
     id INT AUTO_INCREMENT PRIMARY KEY,
     student_id INT NOT NULL REFERENCES students(id),
     class_instance_id INT NOT NULL REFERENCES class_instances(id),
+    round_no TINYINT UNSIGNED NOT NULL DEFAULT 1, -- class_instances.book_round when confirmed
     recipient_name VARCHAR(255) NOT NULL,
     phone VARCHAR(50) NOT NULL,
     address TEXT NOT NULL,                 -- street address; the parts below as in students
@@ -199,7 +201,7 @@ CREATE TABLE book_confirmations (
     sub_district VARCHAR(100), postal_code VARCHAR(20),
     same_as_registration BOOLEAN NOT NULL DEFAULT FALSE, -- address equals the registration one
     confirmed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (student_id, class_instance_id)
+    UNIQUE KEY uq_book_round (student_id, class_instance_id, round_no)
 );
 ```
 
@@ -209,8 +211,8 @@ CREATE TABLE book_confirmations (
 `index.php` is a notifications page. It shows one card for each thing students can do right now:
 - a batch with `registration_open = TRUE`: "เปิดรับสมัครนักศึกษาใหม่", batch name, ลงทะเบียนเลย →
   `registration-form.php`;
-- ห้องเรียน with `book_confirmation_open = 1`: the open classes listed by name, ยืนยันการรับหนังสือ →
-  `books.php`.
+- ห้องเรียน with `book_confirmation_open = 1`: the open classes listed by name (with "(รอบที่ N)"
+  from round 2 on), ยืนยันการรับหนังสือ → `books.php`.
 
 With neither open it redirects to `checkin.php`. While a batch has registration open, the visitor's
 first view in a session (`$_SESSION['landing_seen']`) pops up the intake poster
@@ -314,17 +316,23 @@ The course textbooks are free; students only confirm where to send them ("ยื
 never purchase wording). An admin opens it per ห้องเรียน on `admin/classes.php`
 (`class_instances.book_confirmation_open`). While at least one class has it open, every public
 page shows the menu link and `index.php` shows a card (section 4.0).
+A class can ship books more than once, so confirmation runs in numbered rounds (รอบ):
+`class_instances.book_round` is the current round (default 1), and `book_confirmation_open` means
+that round is open. The admin closes a round and opens the next one (section 5).
 1. Student ID + name (exact match, approved, rate-limited as `book_confirm`). The student's current
    class (`studentClassInstanceId()`) must have confirmation open; otherwise it is refused. The
-   verified student and class are kept in `$_SESSION['book_confirm']` for the next step.
+   verified student, class and round are kept in `$_SESSION['book_confirm']` for the next step;
+   the submit is refused if the round has changed or closed meanwhile.
 2. Left: the registration address, read-only, with a "ยืนยันการรับหนังสือ" button. It reveals the
    shipping form on the right: recipient name and phone (prefilled from registration) and the same
-   `addressFields()` block as registration. "ใช้ที่อยู่เดียวกับที่ลงทะเบียน" copies the registration
+   `addressFields()` block as registration. From round 2 on, the form instead starts from the
+   student's latest earlier round of the same class (name, phone and address, still editable). "ใช้ที่อยู่เดียวกับที่ลงทะเบียน" copies the registration
    address into it (still editable).
 3. Submit: validated by `validateBookShipping()` (strict postcode chain, as for registration) and
    inserted into `book_confirmations`; `same_as_registration` records whether the saved address
-   equals the registration one. Once per student per ห้องเรียน (UNIQUE key); a student who already
-   confirmed sees the saved details read-only. Corrections go through staff.
+   equals the registration one. Once per student per ห้องเรียน and round (UNIQUE key); a student
+   who already confirmed in the current round sees the saved details read-only. Corrections go
+   through staff.
 
 ## 5. Admin/backend features
 
@@ -385,7 +393,11 @@ Three pages, รุ่น → ห้องเรียน → ตารางเ
   on `checkin.php`. The form posts the target state explicitly and the page redirects after each
   POST, so a refresh can't flip it back.
 - Open or close ยืนยันการรับหนังสือ (`class_instances.book_confirmation_open`, section 4.4) for any
-  class, independent of `is_closed`; posted explicitly with a redirect, like closing.
+  class, independent of `is_closed`; posted explicitly (`book_action` = `close` / `open` /
+  `open_next`) with a redirect, like closing. The column shows "รอบที่ N: เปิด/ปิด (ยืนยันแล้ว X คน)".
+  A closed round can be reopened (เปิดรอบที่ N อีกครั้ง), or, once it has at least one
+  confirmation, followed by a new one (เปิดรอบใหม่, `book_round + 1`, opened at once). The round
+  number comes from the database, never from the form.
 - The จัดการตารางเรียน link, shown only for each batch's highest class level, opens
   `admin/schedule.php?class_instance_id=` for that class.
 
@@ -467,15 +479,16 @@ all approved students at once:
 `student_no` or `current_class_level_id`, so this view queries without the `class_levels` join.
 
 **ยืนยันการรับหนังสือ (books)** — stays available after confirmation is closed:
-- **Summary** (default): one row per ห้องเรียน that is open or has any confirmation, with
-  เปิด/ปิด, ยืนยันแล้ว, ยังไม่ยืนยัน, นักศึกษาในห้อง (approved students of the batch whose current
-  level is the class's, plus those who confirmed there and were promoted since) and %. Each class
-  links to its detail.
-- **ห้องเรียน detail** (`?class_instance_id=`): the confirmations, ordered by student ID — student
-  ID, prefix, registered name, recipient name and phone, address, ตำบล, อำเภอ, จังหวัด, postcode,
+- **Summary** (default): one row per ห้องเรียน and round (รอบ) that is open or has any
+  confirmation, with เปิด/ปิด, ยืนยันแล้ว, ยังไม่ยืนยัน, นักศึกษาในห้อง (approved students of the
+  batch whose current level is the class's, plus those who confirmed in that round and were
+  promoted since) and %. Each class links to its detail (every round), each round to that round
+  only (`&round=`).
+- **ห้องเรียน detail** (`?class_instance_id=`, optional `&round=`): the confirmations, newest round
+  first, then by student ID — round, student ID, prefix, registered name, recipient name and phone, address, ตำบล, อำเภอ, จังหวัด, postcode,
   country, ใช้ที่อยู่ที่ลงทะเบียน, confirmed date.
-- **Single student** (`?student_id=`): each of the student's classes in that set, with its
-  shipping details or ยังไม่ยืนยัน.
+- **Single student** (`?student_id=`): each of the student's classes and rounds in that set
+  (rounds confirmed, plus an open round not yet confirmed), with its shipping details or ยังไม่ยืนยัน.
 - The CSV is the shipping list for the shipping staff (the detail columns plus รุ่น and ห้องเรียน)
   for the chosen class, the chosen student, or every class in the summary.
 - All four filters apply. ระดับชั้น narrows the summary and the shipping list by the class's
@@ -614,7 +627,7 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
 ├── register.php         -> registration POST handler (validation, insert as pending)
 ├── checkin.php          -> check-in / view attendance progress
 ├── lookup.php           -> student ID + registration status lookup
-├── books.php            -> ยืนยันการรับหนังสือ (book shipping address, once per student per ห้องเรียน)
+├── books.php            -> ยืนยันการรับหนังสือ (book shipping address, once per student per ห้องเรียน and round)
 ├── includes/
 │   ├── db.php
 │   ├── auth.php            (admin session + permission checks)
@@ -715,6 +728,9 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
 - **Book shipping confirmation (November 2026)** — added after the initial design (section 4.4).
   - Opened per ห้องเรียน rather than per batch, because each level has its own books.
   - Once per student per class, enforced by a UNIQUE key; corrections go through staff.
+  - Rounds (`migrations/2026-11-book-rounds.sql`): a class may ship more than once, so the UNIQUE
+    key became (student, class, round). Existing confirmations are round 1. No empty rounds: a new
+    round can only follow one with at least one confirmation.
   - The books are free, so no wording mentions buying or ordering.
 - **CSV import checks addresses against the postcode data (November 2026)** — student 6412 was
   imported with จังหวัด กรุงเทพฯ, so the registration address they copied on `books.php` failed

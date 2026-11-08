@@ -22,7 +22,8 @@ CREATE TABLE class_instances (
     class_level_id INT NOT NULL,
     start_date DATE NULL, -- legacy, no longer written: the start date is the first non-cancelled session
     is_closed BOOLEAN NOT NULL DEFAULT FALSE, -- closed ห้องเรียน: no check-ins, schedule read-only
-    book_confirmation_open BOOLEAN NOT NULL DEFAULT FALSE, -- students of this class may confirm book shipping (books.php)
+    book_confirmation_open BOOLEAN NOT NULL DEFAULT FALSE, -- the current round of book-shipping confirmation is open (books.php)
+    book_round TINYINT UNSIGNED NOT NULL DEFAULT 1, -- current ยืนยันการรับหนังสือ round (admin/classes.php opens the next)
     UNIQUE (batch_id, class_level_id),
     FOREIGN KEY (batch_id) REFERENCES batches(id),
     FOREIGN KEY (class_level_id) REFERENCES class_levels(id)
@@ -83,11 +84,12 @@ CREATE TABLE checkins (
     FOREIGN KEY (session_id) REFERENCES sessions(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ยืนยันการรับหนังสือ: one shipping address per student and ห้องเรียน (books.php)
+-- ยืนยันการรับหนังสือ: one shipping address per student, ห้องเรียน and round (books.php)
 CREATE TABLE book_confirmations (
     id INT AUTO_INCREMENT PRIMARY KEY,
     student_id INT NOT NULL,
     class_instance_id INT NOT NULL,
+    round_no TINYINT UNSIGNED NOT NULL DEFAULT 1, -- class_instances.book_round when confirmed
     recipient_name VARCHAR(255) NOT NULL,
     phone VARCHAR(50) NOT NULL,
     address TEXT NOT NULL,
@@ -98,7 +100,7 @@ CREATE TABLE book_confirmations (
     postal_code VARCHAR(20),
     same_as_registration BOOLEAN NOT NULL DEFAULT FALSE,
     confirmed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (student_id, class_instance_id),
+    UNIQUE KEY uq_book_round (student_id, class_instance_id, round_no),
     FOREIGN KEY (student_id) REFERENCES students(id),
     FOREIGN KEY (class_instance_id) REFERENCES class_instances(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

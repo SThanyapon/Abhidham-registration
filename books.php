@@ -11,8 +11,10 @@ require_once __DIR__ . '/includes/student_form.php';
 
 // ยืนยันการรับหนังสือ: a student of a ห้องเรียน whose book confirmation is open (admin/classes.php)
 // identifies with student ID + name, sees the registration address, and confirms a shipping address
-// once per ห้องเรียน (UNIQUE key on book_confirmations). The verified student and class are kept in
-// $_SESSION['book_confirm'] between the two steps, so the confirm POST never trusts form fields for them.
+// once per ห้องเรียน and round (รอบ, class_instances.book_round; UNIQUE key on book_confirmations). The
+// verified student, class and round are kept in $_SESSION['book_confirm'] between the two steps, so the
+// confirm POST never trusts form fields for them. From round 2 on, the shipping form starts from the
+// student's previous round of the same class.
 
 ensureSessionStarted();
 $mysqli = getDbConnection();
@@ -25,6 +27,7 @@ $class = null;        // the student's class with confirmation open
 $confirmation = null; // an existing (or just saved) confirmation, shown read-only
 $shipping = [];       // values for the shipping form (refill after an error)
 $panelOpen = false;   // show the shipping form without clicking the button first
+$prefilledFromPrevious = false; // $shipping came from the student's previous round
 
 const BOOK_STUDENT_COLUMNS = 's.id, s.student_no, s.prefix, s.prefix_other, s.full_name, s.phone, s.address,
     s.country, s.province, s.district, s.sub_district, s.postal_code';
@@ -32,7 +35,7 @@ const BOOK_STUDENT_COLUMNS = 's.id, s.student_no, s.prefix, s.prefix_other, s.fu
 function bookClass(mysqli $mysqli, int $classInstanceId): ?array
 {
     $stmt = $mysqli->prepare(
-        'SELECT ci.id, ci.book_confirmation_open, cl.name AS level_name, b.batch_no, b.name AS batch_name
+        'SELECT ci.id, ci.book_confirmation_open, ci.book_round, cl.name AS level_name, b.batch_no, b.name AS batch_name
          FROM class_instances ci
          JOIN class_levels cl ON cl.id = ci.class_level_id
          JOIN batches b ON b.id = ci.batch_id
@@ -46,15 +49,37 @@ function bookClass(mysqli $mysqli, int $classInstanceId): ?array
     return $row ?: null;
 }
 
-function bookConfirmation(mysqli $mysqli, int $studentId, int $classInstanceId): ?array
+function bookConfirmation(mysqli $mysqli, int $studentId, int $classInstanceId, int $round): ?array
 {
-    $stmt = $mysqli->prepare('SELECT * FROM book_confirmations WHERE student_id = ? AND class_instance_id = ?');
-    $stmt->bind_param('ii', $studentId, $classInstanceId);
+    $stmt = $mysqli->prepare(
+        'SELECT * FROM book_confirmations WHERE student_id = ? AND class_instance_id = ? AND round_no = ?'
+    );
+    $stmt->bind_param('iii', $studentId, $classInstanceId, $round);
     $stmt->execute();
     $row = $stmt->get_result()->fetch_assoc();
     $stmt->close();
 
     return $row ?: null;
+}
+
+// Initial shipping-form values: the student's latest confirmation from an earlier round of the class
+// (all of it, address included), else the registration name and phone.
+function initialShipping(mysqli $mysqli, array $student, array $class): array
+{
+    $stmt = $mysqli->prepare(
+        'SELECT recipient_name, phone, address, country, province, district, sub_district, postal_code
+         FROM book_confirmations WHERE student_id = ? AND class_instance_id = ? AND round_no < ?
+         ORDER BY round_no DESC LIMIT 1'
+    );
+    $studentId = (int) $student['id'];
+    $classId = (int) $class['id'];
+    $round = (int) $class['book_round'];
+    $stmt->bind_param('iii', $studentId, $classId, $round);
+    $stmt->execute();
+    $previous = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+
+    return $previous ?: ['recipient_name' => defaultRecipientName($student), 'phone' => $student['phone']];
 }
 
 function bookStudent(mysqli $mysqli, string $where, string $types, ...$params): ?array
@@ -89,7 +114,13 @@ function defaultRecipientName(array $student): string
     return isValidPersonName($withPrefix) ? $withPrefix : $student['full_name'];
 }
 
-$classLabel = fn (array $c): string => ($c['batch_name'] ?: 'รุ่น ' . $c['batch_no']) . ' - ' . $c['level_name'];
+// The round shows from round 2 on only; a class that ships once never mentions rounds.
+$classLabel = function (array $c, ?int $round = null): string {
+    $round ??= (int) $c['book_round'];
+
+    return ($c['batch_name'] ?: 'รุ่น ' . $c['batch_no']) . ' - ' . $c['level_name']
+        . ($round > 1 ? ' (รอบที่ ' . $round . ')' : '');
+};
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
@@ -117,28 +148,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = 'ขณะนี้ยังไม่เปิดให้ยืนยันการรับหนังสือสำหรับชั้นเรียนของท่าน';
                 $student = null;
             } else {
-                $confirmation = bookConfirmation($mysqli, (int) $student['id'], (int) $class['id']);
+                $confirmation = bookConfirmation($mysqli, (int) $student['id'], (int) $class['id'], (int) $class['book_round']);
                 if (!$confirmation) {
-                    $_SESSION['book_confirm'] = ['student_id' => (int) $student['id'], 'class_instance_id' => (int) $class['id']];
-                    $shipping = ['recipient_name' => defaultRecipientName($student), 'phone' => $student['phone']];
+                    $_SESSION['book_confirm'] = [
+                        'student_id' => (int) $student['id'],
+                        'class_instance_id' => (int) $class['id'],
+                        'round_no' => (int) $class['book_round'],
+                    ];
+                    $shipping = initialShipping($mysqli, $student, $class);
+                    $prefilledFromPrevious = isset($shipping['address']);
                 }
             }
         }
     } elseif ($action === 'confirm') {
         $pending = $_SESSION['book_confirm'] ?? null;
         $student = $pending ? bookStudent($mysqli, 's.id = ?', 'i', $pending['student_id']) : null;
-        // Still the student's current class, and still open (the admin may have closed it meanwhile).
+        // Still the student's current class, still open and still the same round (the admin may have
+        // closed it or started a new round meanwhile).
         $class = $student && studentClassInstanceId($mysqli, (int) $student['id']) === $pending['class_instance_id']
             ? bookClass($mysqli, $pending['class_instance_id'])
             : null;
 
         if (!$student) {
             $error = 'กรุณากรอกรหัสนักศึกษาและชื่อ-นามสกุลอีกครั้ง';
-        } elseif (!$class || !$class['book_confirmation_open']) {
-            $error = 'ปิดการยืนยันการรับหนังสือสำหรับชั้นเรียนของท่านแล้ว';
+        } elseif (!$class || !$class['book_confirmation_open'] || (int) $class['book_round'] !== ($pending['round_no'] ?? 0)) {
+            $error = 'ปิดการยืนยันการรับหนังสือรอบนี้สำหรับชั้นเรียนของท่านแล้ว';
             $student = null;
             unset($_SESSION['book_confirm']);
-        } elseif ($confirmation = bookConfirmation($mysqli, (int) $student['id'], (int) $class['id'])) {
+        } elseif ($confirmation = bookConfirmation($mysqli, (int) $student['id'], (int) $class['id'], (int) $class['book_round'])) {
             unset($_SESSION['book_confirm']);
         } else {
             [$shipping, $formError] = validateBookShipping($_POST);
@@ -150,13 +187,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     $stmt = $mysqli->prepare(
                         'INSERT INTO book_confirmations
-                            (student_id, class_instance_id, recipient_name, phone, address, country, province,
-                             district, sub_district, postal_code, same_as_registration)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                            (student_id, class_instance_id, round_no, recipient_name, phone, address, country,
+                             province, district, sub_district, postal_code, same_as_registration)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                     );
                     $stmt->bind_param(
-                        'iissssssssi',
-                        $student['id'], $class['id'], $shipping['recipient_name'], $shipping['phone'],
+                        'iiissssssssi',
+                        $student['id'], $class['id'], $class['book_round'], $shipping['recipient_name'], $shipping['phone'],
                         $shipping['address'], $shipping['country'], $shipping['province'], $shipping['district'],
                         $shipping['sub_district'], $shipping['postal_code'], $sameAsRegistration
                     );
@@ -169,7 +206,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     // A second submit raced this one; the first one stands.
                 }
                 unset($_SESSION['book_confirm']);
-                $_SESSION['book_confirm_done'] = ['student_id' => (int) $student['id'], 'class_instance_id' => (int) $class['id']];
+                $_SESSION['book_confirm_done'] = [
+                    'student_id' => (int) $student['id'],
+                    'class_instance_id' => (int) $class['id'],
+                    'round_no' => (int) $class['book_round'],
+                ];
                 header('Location: books.php?done=1');
                 exit;
             }
@@ -183,7 +224,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($done) {
         $student = bookStudent($mysqli, 's.id = ?', 'i', $done['student_id']);
         $class = bookClass($mysqli, $done['class_instance_id']);
-        $confirmation = $student && $class ? bookConfirmation($mysqli, $done['student_id'], $done['class_instance_id']) : null;
+        $confirmation = $student && $class ? bookConfirmation($mysqli, $done['student_id'], $done['class_instance_id'], (int) ($done['round_no'] ?? 1)) : null;
     }
 }
 
@@ -210,7 +251,7 @@ $registrationValues = $student ? [
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap">
     <title>ยืนยันการรับหนังสือ - ระบบลงทะเบียนอภิธรรม</title>
-    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(styleSheetHref()) ?>">
 </head>
 <body>
     <h1>ยืนยันการรับหนังสือ</h1>
@@ -224,14 +265,14 @@ $registrationValues = $student ? [
         <?php if ($justConfirmed): ?>
             <p class="success">ยืนยันการรับหนังสือเรียบร้อยแล้ว เจ้าหน้าที่จะจัดส่งหนังสือไปตามที่อยู่ด้านล่าง</p>
         <?php else: ?>
-            <p class="notice">ท่านได้ยืนยันการรับหนังสือของชั้นเรียนนี้แล้ว เมื่อ
+            <p class="notice">ท่านได้ยืนยันการรับหนังสือของรอบนี้แล้ว เมื่อ
                 <?= htmlspecialchars(formatDateBEShort(substr((string) $confirmation['confirmed_at'], 0, 10))) ?>
-                (ยืนยันได้ครั้งเดียว หากต้องการแก้ไขที่อยู่ กรุณาติดต่อเจ้าหน้าที่)</p>
+                (ยืนยันได้ครั้งเดียวต่อรอบ หากต้องการแก้ไขที่อยู่ กรุณาติดต่อเจ้าหน้าที่)</p>
         <?php endif; ?>
         <div class="card">
             <p>
                 รหัสนักศึกษา: <strong><?= htmlspecialchars($student['student_no']) ?></strong><br>
-                ชั้นเรียน: <strong><?= htmlspecialchars($classLabel($class)) ?></strong>
+                ชั้นเรียน: <strong><?= htmlspecialchars($classLabel($class, (int) $confirmation['round_no'])) ?></strong>
             </p>
             <h2>ที่อยู่จัดส่งหนังสือ</h2>
             <p>
@@ -265,6 +306,9 @@ $registrationValues = $student ? [
                     <input type="hidden" name="action" value="confirm">
                     <h2>ที่อยู่จัดส่งหนังสือ</h2>
                     <p class="form-note"><span class="required-mark">*</span> จำเป็นต้องกรอก</p>
+                    <?php if ($prefilledFromPrevious): ?>
+                        <p class="notice">กรอกข้อมูลจากรอบที่แล้วไว้ให้ กรุณาตรวจสอบหรือแก้ไขก่อนยืนยัน</p>
+                    <?php endif; ?>
 
                     <label class="checkbox-label">
                         <input type="checkbox" id="same_as_registration" onchange="copyRegistrationAddress(this.checked)">
@@ -333,7 +377,7 @@ $registrationValues = $student ? [
         <p class="notice">ขณะนี้ยังไม่เปิดให้ยืนยันการรับหนังสือ</p>
 
     <?php else: ?>
-        <p>กรอกรหัสนักศึกษาและชื่อ-นามสกุล เพื่อยืนยันที่อยู่สำหรับจัดส่งหนังสือเรียน (ยืนยันได้ครั้งเดียวต่อชั้นเรียน)</p>
+        <p>กรอกรหัสนักศึกษาและชื่อ-นามสกุล เพื่อยืนยันที่อยู่สำหรับจัดส่งหนังสือเรียน (ยืนยันได้ครั้งเดียวต่อรอบ)</p>
         <form action="books.php" method="post">
             <?= csrfField() ?>
             <input type="hidden" name="action" value="identify">

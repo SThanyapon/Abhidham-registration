@@ -39,7 +39,7 @@ function choiceField(array $old, string $field, string $caption, bool $required 
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap">
     <title>ลงทะเบียนเรียน - ระบบลงทะเบียนอภิธรรม</title>
-    <link rel="stylesheet" href="assets/style.css">
+    <link rel="stylesheet" href="<?= htmlspecialchars(styleSheetHref()) ?>">
 </head>
 <body>
     <h1>ลงทะเบียนเรียนพระอภิธรรม</h1>

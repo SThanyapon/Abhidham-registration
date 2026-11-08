@@ -41,3 +41,10 @@ function getDbConnection(): mysqli
 
     return $GLOBALS['__db'];
 }
+
+// The stylesheet URL with its modification time appended, so browsers (iOS Safari especially, which
+// caches /assets/ heuristically) fetch the new file after every deploy that changes it.
+function styleSheetHref(string $prefix = ''): string
+{
+    return $prefix . 'assets/style.css?v=' . (int) @filemtime(__DIR__ . '/../assets/style.css');
+}
