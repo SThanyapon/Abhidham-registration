@@ -53,6 +53,8 @@ CREATE TABLE class_instances (
     class_level_id INT NOT NULL REFERENCES class_levels(id),
     start_date DATE NULL, -- legacy, no longer written: the start date is the first non-cancelled session
     is_closed BOOLEAN NOT NULL DEFAULT FALSE, -- closed once the level is finished: no check-ins, schedule read-only
+    book_confirmation_open BOOLEAN NOT NULL DEFAULT FALSE, -- the current ยืนยันการรับหนังสือ round is open (4.4)
+    book_round TINYINT UNSIGNED NOT NULL DEFAULT 1, -- current ยืนยันการรับหนังสือ round (4.4)
     UNIQUE (batch_id, class_level_id)
 );
 
@@ -217,8 +219,8 @@ CREATE TABLE book_confirmations (
 With neither open it redirects to `checkin.php`. While a batch has registration open, the visitor's
 first view in a session (`$_SESSION['landing_seen']`) pops up the intake poster
 (`assets/images/landingpage.jpg`) in a modal `<dialog>`. Clicking the poster or ลงทะเบียนเลย opens
-the form; ปิด, Esc or a backdrop click closes it. Every ลงทะเบียนเลย is a large blue button
-(`.cta-button`). Old links `/?register=1` and `/?success=1` redirect to `registration-form.php`
+the form; ปิด, Esc or a backdrop click closes it. Every ลงทะเบียนเลย, and the ยืนยันการรับหนังสือ
+card's link, is a large blue button (`.cta-button`). Old links `/?register=1` and `/?success=1` redirect to `registration-form.php`
 (with `?success=1`).
 
 Every public page (index, registration-form, checkin, lookup, books) outputs the same menu from
@@ -667,7 +669,7 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
 │   ├── backup.php
 │   └── clear_expired_otp.php
 └── assets/
-    ├── style.css
+    ├── style.css           (linked as style.css?v=<mtime> via styleSheetHref(), includes/db.php)
     ├── data/
     │   └── thai_postcodes.json (postcode → จังหวัด → อำเภอ → ตำบล, for the registration address)
     └── images/             (landingpage.jpg intake poster, qr-code7.jpg classroom QR, bottom_banner.jpg)
@@ -808,6 +810,15 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
   check-ins and freezes its schedule (`migrations/2026-11-class-closed.sql`).
 - **Per-session attendance by ห้องเรียน (2026-11)** — reports gained a ห้องเรียน filter with an
   on-screen check-in matrix and a matching CSV, and clickable student names (Feature 3).
+- **ยืนยันการรับหนังสือ in rounds (2026-11)** — a ห้องเรียน may ship books more than once, so
+  confirmation runs in numbered rounds (`class_instances.book_round`, `book_confirmations.round_no`,
+  `migrations/2026-11-book-rounds.sql`). The admin opens the next round on `admin/classes.php`; from
+  round 2 on the student's form starts from their previous round; reports count per class and
+  round (sections 4.4, 5).
+- **Versioned stylesheet URL (2026-11)** — the server sends no `Cache-Control` for `/assets/`, and
+  iOS Safari kept an old `style.css` (the ยืนยันการรับหนังสือ button showed as a plain link). Every
+  page now links `style.css?v=<file mtime>` through `styleSheetHref()`, so each CSS change is fetched
+  fresh.
 - **Full level titles (2026-11)** — `class_levels.name` became the full title with the short name in
   brackets (e.g. `มัชฌิมอาภิธรรมิกะตรี (มัชฌิมตรี)`), shown on every page and CSV. Data-only change,
   keyed by `sort_order` (`migrations/2026-11-class-level-full-names.sql`).

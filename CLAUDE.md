@@ -76,14 +76,14 @@ top-level page needs both updated (see README "Deploying"). Both also send the s
 
 `index.php` is a notifications page: one `.card.announcement` per thing open right now (a batch
 with registration open → `registration-form.php`; ห้องเรียน with book confirmation open, listed by
-name → `books.php`). With neither open it redirects to `checkin.php`. While a batch has registration
+name, with "(รอบที่ N)" from round 2 on → `books.php`). With neither open it redirects to `checkin.php`. While a batch has registration
 open, the first view in a session pops up the intake poster (`assets/images/landingpage.jpg`, a
 `<dialog>`, flagged by `$_SESSION['landing_seen']`). Old links `?register=1` / `?success=1`
 redirect to `registration-form.php` (`?success=1`). `registration-form.php` is the form (posting to
 `register.php`, which redirects back) and, with `?success=1`, the classroom QR
 (`assets/images/qr-code7.jpg`). These images are per-intake content; swap the files for a new รุ่น.
-Every "ลงทะเบียนเลย" (the registration card's link and the poster's button) is the large blue
-`.cta-button`.
+Every "ลงทะเบียนเลย" (the registration card's link and the poster's button) and the
+ยืนยันการรับหนังสือ card's link are the large blue `.cta-button`.
 
 **`includes/` — shared logic, loaded via `require_once`, no autoloading:**
 - `db.php` — sets the PHP timezone to `Asia/Bangkok` (so `date('Y-m-d')` "today" rolls over at

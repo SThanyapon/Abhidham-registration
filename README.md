@@ -343,6 +343,10 @@ Production runs the app as a git checkout of this repo, owned by the web server 
    `sudo -u www-data git -C <app dir> pull --ff-only`
 5. Lint: `php -l` on the changed files, then smoke-test the affected pages.
 
+Pages link the stylesheet as `assets/style.css?v=<file mtime>` (`styleSheetHref()`), so a pull that
+changes `style.css` reaches every browser at once (iOS Safari included); nobody needs to clear a
+cache. A new page must link it the same way.
+
 Migrations change the schema, so apply them as MySQL root, not the app's restricted user. nginx is
 an allowlist (see Production installation step 6): a deploy that adds a new top-level public `.php`
 page must also add it to the nginx regex and to `.htaccess` (shared hosting), or it will return 404. Check from outside with
