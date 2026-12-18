@@ -211,16 +211,28 @@ The app needs no code changes, only:
    to a log folder outside `public_html` (mode 700). The panel schedules in **server time, which is
    often UTC** (`date` over SSH), not Bangkok time: Saturday 23:00 Bangkok is `0 16 * * 6` in UTC.
    Hostinger's cron creates the log file but its output may never reach it, so an empty log is
-   not a failure: check the effect instead (a `backup_runs` row with `triggered_by = scheduled`,
-   or an expired `otp_codes` row gone after the next hour).
+   not a failure. Each job's last output (e.g. a wrong path's `Could not open input file`) is in
+   `~/.logs/cronjob_<id>`, overwritten on every run. Also check the effect: a `backup_runs` row
+   with `triggered_by = scheduled` at the scheduled time (a manual `php cron/backup.php` logs
+   `scheduled` too), or an expired `otp_codes` row gone after the next hour.
 6. **SSL**: enable the panel's free certificate. If a CDN sits in front, confirm `REMOTE_ADDR` is
    still the visitor's IP (rate limiting keys on it), or turn the CDN off. Connecting a new domain
-   to the site moves it to `domains/<new domain>/public_html`: update the cron paths and re-check
-   `config.local.php`'s mode afterwards.
+   to the site (or changing its domain) moves it to `domains/<new domain>/public_html`, resets
+   `config.local.php` to 644 and leaves the cron jobs pointing at the old path (they then fail
+   with `Could not open input file`). Afterwards: `chmod 600 config.local.php`, delete both cron
+   jobs and add them again with the new path, and check the first hourly run's output. If the
+   mail sender is on the old domain, change it too (step 7). The old address stops resolving
+   unless you add a redirect for it in the panel. Nothing in the code names the domain, so no
+   code change is needed.
 7. **Email DNS** for the OTP/backup sender's domain: an SPF record including the SMTP provider and
    ending in `~all` (not `?all`), the provider's DKIM record, and a DMARC record
    (`_dmarc` TXT `v=DMARC1; p=none; rua=mailto:<you>`, tightened to `quarantine` once reports are
-   clean). Without them OTP emails can land in spam and the domain can be spoofed.
+   clean). Without them OTP emails can land in spam and the domain can be spoofed. The sender is
+   only `mail.from_email` in `config.local.php`. To change it, first validate the new address or
+   its domain with the SMTP provider (e.g. Mailjet's Senders & Domains), then copy
+   `config.local.php` (mode 600, outside `public_html`), edit that one line (the SMTP login stays
+   the same) and log in to the admin pages to test: an unvalidated sender makes every OTP email
+   fail, so admins can't log in until it's fixed or the old value is restored.
 8. **Check from outside** as in step 10 above.
 
 Deploying there is `git pull --ff-only` in the app directory as the account user (no

@@ -830,3 +830,7 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
   SMTP step, the login page reports a failed OTP email, and the OTP page has a resend button with a
   120-second wait and the `otp_resend` limit (section 5). Prompted by Outlook soft-bouncing OTP mail
   from a sender domain without a DMARC record.
+- **Domain and sender are configuration (2026-12)** — no code names the site's domain or the mail
+  sender (`mail.from_email` in `config.local.php`), so the production site has moved domains twice
+  without a code change. A move takes only the panel's domain switch, `chmod 600 config.local.php`,
+  re-created cron jobs and, if needed, a new validated sender (README, shared hosting steps 5-7).

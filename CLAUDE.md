@@ -58,8 +58,9 @@ register or check in, an admin must open a batch's registration on `/admin/batch
 class instance on `/admin/classes.php` (the batch's จัดการห้องเรียน link), then generate its schedule
 on `/admin/schedule.php` (the จัดการตารางเรียน link; see README.md). README.md also has the full production installation for a
 Linux server (nginx allowlist + PHP-FPM, certbot, dedicated MySQL user, www-data cron, php.ini), the
-shared-hosting variant (hPanel database/cron, `.htaccess`, cron schedules in server time — often UTC)
-and the deploy procedure (`git pull --ff-only` on the server).
+shared-hosting variant (hPanel database/cron, `.htaccess`, cron schedules in server time — often UTC;
+moving the site to another domain or changing the mail sender, which touch only the panel, the cron
+paths and `config.local.php`, never the code) and the deploy procedure (`git pull --ff-only` on the server).
 
 ## Architecture
 
