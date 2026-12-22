@@ -288,6 +288,10 @@ when the student copies it.
 CSV-imported students also need their batch to exist first; the import refuses a file that
 references a batch that hasn't been created.
 
+After an import, the next generated student ID follows the **highest** imported ID of its prefix group;
+gaps aren't filled. Importing a high test ID therefore moves the numbering: with 7903 in the file, the
+next นาย/นาง/นางสาว/อื่นๆ student of รุ่น 7 gets 7904. The counters are in `student_id_sequences`.
+
 ## Scheduled jobs
 
 - `cron/backup.php` — CLI script (`php cron/backup.php`) that dumps the database
@@ -371,6 +375,16 @@ To roll back, `git reset --hard <previous commit>` in the app directory (and res
 with `gunzip -c backups/<file>.sql.gz | mysql <db name>` if data was changed; older backups are
 plain `.sql`: `mysql <db name> < backups/<file>.sql`).
 
+**Backups taken before 23 December 2026, 00:15 (Bangkok time)** count student IDs the old way, which
+skipped 7300, 7400, ... With the current code, a restored นาย/นาง/นางสาว/อื่นๆ counter above 99 would
+generate an ID that already exists (รุ่น 7: 232 stood for 7434, but now gives 7433 next). After
+restoring such a backup, convert the counters **once** (232 becomes 234, so the next ID is 7435):
+
+```sql
+UPDATE student_id_sequences SET last_seq = last_seq + FLOOR((last_seq - 1) / 99)
+WHERE prefix_group = 2 AND last_seq > 99;
+```
+
 ## Rate limiting
 
 `includes/rate_limit.php` throttles every public form (register, check-in, lookup, books: `book_confirm`) by client IP,
@@ -419,9 +433,10 @@ one can brute-force an account:
   STARTTLS fails). Swap in PHPMailer if you need HTML email.
 - Resetting an admin's password doesn't end that admin's sessions that are already logged in; they
   expire after the 1-hour idle timeout. Disable the account to cut access immediately.
-- Only the นาย/นาง/นางสาว/อื่นๆ student-ID group has an auto-rollover for batches
-  with more than 99 students; พระ and the สิกขมานา/สามเณร/สามเณรี/แม่ชี group fall
-  back to manual ID entry in that (unlikely) case — see `DESIGN.md` section 5.
+- Only the นาย/นาง/นางสาว/อื่นๆ student-ID group continues past 99 students in a batch, counting
+  straight on (รุ่น 7: 7201-7299, 7300-7399, 7400...; 7200 is never used). พระ (7001-7099) and the
+  สิกขมานา/สามเณร/สามเณรี/แม่ชี group (7101-7199) stop at 99 and fall back to manual ID entry in
+  that (unlikely) case — see `DESIGN.md` section 5.
 - An admin's feature permissions are set when the account is created and can't be changed from
   the UI afterwards (only password, enabled state, or deletion). Adjust `admin_permissions` in SQL
   if needed.

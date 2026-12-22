@@ -125,9 +125,9 @@ CREATE TABLE promotions (
 );
 
 -- Tracks the running count per (batch, prefix group) for student ID generation.
--- last_seq is a running COUNT (0-based), not the last bucket-local number — see section 5
--- for how it maps to {group_digit}{2-digit seq}. CSV imports raise it past each imported ID
--- (never lower it) so generated IDs don't collide (Feature 6).
+-- last_seq is a running COUNT (0 = none yet), not the ID's last digits: in group 2 the ID's last
+-- three digits are 200 + the count (232 -> 7432), see section 5. CSV imports raise it to each
+-- imported ID's count (never lower it) so generated IDs don't collide (Feature 6).
 CREATE TABLE student_id_sequences (
     batch_id INT NOT NULL REFERENCES batches(id),
     prefix_group TINYINT NOT NULL,         -- 0, 1, or 2 (see section 5)
@@ -756,6 +756,7 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
   - `last_seq` values up to 99 mean the same under both rules, but higher group `2` values don't.
     รุ่น 7, the only batch affected, had its students after `7299` deleted, its counter set back
     to 99 and those students renumbered and re-imported, so there is no migration.
+  - Restoring a backup from before the change needs its counters converted: see README "Deploying".
 - **Two-column dashboard** — the admin dashboard's feature cards are a fixed two-column grid
   (one column on phones) instead of an auto-fill grid.
 - **Admin account management** — Feature 0 originally only created admins. It now also resets
