@@ -428,7 +428,7 @@ form: prefix and name, batch, age, phone, LINE name and ID, the full address (st
 ID, referrer and study reason. Each has อนุมัติ (approve; an optional override box takes a manual
 student ID) and ไม่อนุมัติ (reject, which sets `status = 'rejected'`). Approval sets the level to
 `จูฬตรี`. Without an override, it generates `student_no` as `{batch_no}{group_digit}{seq}`,
-where `seq` is **always 2 digits** (`01`-`99`). Total length is therefore 4 digits for a
+where `seq` is **always 2 digits**. Total length is therefore 4 digits for a
 single-digit batch (e.g. รุ่น 7) and 5 digits for a two-digit batch (e.g. รุ่น 10).
 
 - `batch_no` = the batch number as-is (`7`, `10`, `23`, ...).
@@ -437,14 +437,14 @@ single-digit batch (e.g. รุ่น 7) and 5 digits for a two-digit batch (e.g
   - `1` = สิกขมานา / สามเณร / สามเณรี / แม่ชี
   - `2` = นาย / นาง / นางสาว / **อื่นๆ** (these four share one running count)
 - Compute from `student_id_sequences.last_seq` (a running **count**, 0-based, per
-  batch+group) as:
-  - `group_digit = base_group_digit + floor(last_seq / 99)`
-  - `seq = (last_seq mod 99) + 1`, zero-padded to 2 digits.
+  batch+group), with `n = last_seq + 1`:
+  - Groups `0` and `1`: `{group_digit}` followed by `n` zero-padded to 2 digits (`01`-`99`).
+  - Group `2`: `{group_digit}{seq}` together are the number `200 + n` (`201`-`999`).
 
-**Overflow / bucket rollover:** once the นาย/นาง/นางสาว/อื่นๆ group passes 99 students in a
-batch, `group_digit` rolls from `2` to `3`, then `4`, `5`, ... up to `9` (e.g. รุ่น 7:
-`7201`...`7299`, then `7301`...`7399`, `7401`...). This is safe because digits `3`-`9` are
-otherwise unused. The พระ (`0`) and สิกขมานา group (`1`) groups do **not** have a defined
+**Overflow / rollover:** the นาย/นาง/นางสาว/อื่นๆ group counts straight on past 99 students in a
+batch, so `group_digit` goes from `2` to `3`, then `4`, `5`, ... up to `9` (e.g. รุ่น 7:
+`7201`...`7299`, `7300`...`7399`, `7400`...). Only `7200` is never used. This is safe because
+digits `3`-`9` are otherwise unused. The พระ (`0`) and สิกขมานา group (`1`) groups do **not** have a defined
 rollover — incrementing their digit would collide with the next real group's namespace — so
 if either ever exceeds 99 students in a single batch, the admin must manually assign IDs
 beyond that point (already supported via override + the `UNIQUE` constraint on
@@ -680,11 +680,11 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
 ## 8. Confirmed decisions
 
 1. **OTP delivery** — email.
-2. **Student ID for batch_no ≥ 10** — sequence stays 2 digits (`01`-`99`); total length is
+2. **Student ID for batch_no ≥ 10** — sequence stays 2 digits; total length is
    4 digits for a single-digit batch, 5 for a two-digit batch (e.g. รุ่น 10 พระ → `10001`).
 3. **"อื่นๆ" prefix group** — group digit `2`, same running count as นาย/นาง/นางสาว (e.g.
    `72xx`), with rollover to `73xx`, `74xx`, `75xx`, ... once a batch passes 99 in that
-   group. See section 5.
+   group (`7299` is followed by `7300`). See section 5.
 4. **Check-in session selection** — the attendee selects the Class and Session ID themselves
    (dropdowns); the system does not auto-detect "today's session".
 5. **Recurring schedule** — generating a schedule (e.g. every Mon & Thu) produces a concrete
@@ -750,6 +750,12 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
     either one.
   - They are kept in `scripts/add_local_postcodes.php`, which re-applies them after the JSON is
     regenerated. README.md lists the 9 ตำบล left out on purpose.
+- **Student IDs ending in 00 (December 2026)** — the นาย/นาง/นางสาว/อื่นๆ group used to skip them
+  (`7299` → `7301`). It now counts straight on (`7299` → `7300`, `7399` → `7400`).
+  - Groups `0` and `1` still use `01`-`99`: `7100` and `7200` would fall in the next group's range.
+  - `last_seq` values up to 99 mean the same under both rules, but higher group `2` values don't.
+    รุ่น 7, the only batch affected, had its students after `7299` deleted, its counter set back
+    to 99 and those students renumbered and re-imported, so there is no migration.
 - **Two-column dashboard** — the admin dashboard's feature cards are a fixed two-column grid
   (one column on phones) instead of an auto-fill grid.
 - **Admin account management** — Feature 0 originally only created admins. It now also resets

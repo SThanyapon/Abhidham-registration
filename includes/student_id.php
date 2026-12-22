@@ -20,10 +20,10 @@ function prefixGroup(string $prefix): int
 /**
  * Generates the next student_no for a batch+prefix group.
  *
- * Format: {batch_no}{group_digit}{2-digit seq}. Group 2 (นาย/นาง/นางสาว/อื่นๆ) rolls its
- * group digit from 2 up through 9 once it passes 99 students in a batch (digits 3-9 are
- * otherwise unused). Groups 0 and 1 have no rollover — if either exceeds 99 in one batch,
- * the UNIQUE constraint on students.student_no will reject the collision and the admin
+ * Format: {batch_no}{group_digit}{2-digit seq}. Group 2 (นาย/นาง/นางสาว/อื่นๆ) counts straight
+ * on from 201 through 999 (7299 is followed by 7300, 7399 by 7400), since group digits 3-9 are
+ * otherwise unused. Groups 0 and 1 use 01-99 with no rollover — if either exceeds 99 in one
+ * batch, the UNIQUE constraint on students.student_no will reject the collision and the admin
  * must assign an ID manually.
  */
 function generateStudentNo(mysqli $mysqli, int $batchId, int $batchNo, string $prefix): string
@@ -63,30 +63,31 @@ function generateStudentNo(mysqli $mysqli, int $batchId, int $batchNo, string $p
 
     $mysqli->commit();
 
-    $groupDigit = $group === 2 ? 2 + intdiv($nextSeq - 1, 99) : $group;
+    if ($group === 2) {
+        return $batchNo . (string) (200 + $nextSeq);
+    }
+
     $seqInBucket = (($nextSeq - 1) % 99) + 1;
 
-    return $batchNo . $groupDigit . str_pad((string) $seqInBucket, 2, '0', STR_PAD_LEFT);
+    return $batchNo . $group . str_pad((string) $seqInBucket, 2, '0', STR_PAD_LEFT);
 }
 
 /**
  * Records an externally assigned student_no (CSV import) in student_id_sequences, so that later
  * generateStudentNo() calls for the same batch+group continue after it instead of colliding.
  * Inverts generateStudentNo()'s digit math: group digit 0/1 -> that group, seq = last 2 digits;
- * group digit d >= 2 -> group 2, seq = (d - 2) * 99 + last 2 digits. Never lowers last_seq.
+ * group digit >= 2 -> group 2, seq = last 3 digits - 200. Never lowers last_seq.
  * Expects a digits-only student_no of at least 4 characters.
  */
 function noteImportedStudentNo(mysqli $mysqli, int $batchId, string $studentNo): void
 {
-    $groupDigit = (int) $studentNo[strlen($studentNo) - 3];
-    $seqInBucket = (int) substr($studentNo, -2);
+    $lastThree = (int) substr($studentNo, -3);
+    $group = min(intdiv($lastThree, 100), 2);
+    $seq = $lastThree - $group * 100;
 
-    if ($seqInBucket < 1) {
-        return; // "00" is never generated, so it can't collide with a generated ID
+    if ($seq < 1) {
+        return; // 000, 100 and 200 are never generated, so they can't collide with a generated ID
     }
-
-    $group = min($groupDigit, 2);
-    $seq = $groupDigit >= 2 ? ($groupDigit - 2) * 99 + $seqInBucket : $seqInBucket;
 
     $stmt = $mysqli->prepare(
         'INSERT INTO student_id_sequences (batch_id, prefix_group, last_seq) VALUES (?, ?, ?)

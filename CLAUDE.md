@@ -129,8 +129,8 @@ Every "ลงทะเบียนเลย" (the registration card's link and t
 - `student_id.php` — `generateStudentNo()`: the student ID allocation algorithm. Uses a
   `FOR UPDATE`-locked transaction on `student_id_sequences` (per batch + prefix group running count) to
   avoid races, then derives `{batch_no}{group_digit}{2-digit seq}`. The นาย/นาง/นางสาว/อื่นๆ group
-  overflows its group digit from 2 up through 9 once a batch passes 99 in that group; the other two
-  groups have no rollover and rely on the `UNIQUE` constraint on `students.student_no` plus manual
+  counts straight on from 201 through 999 (`7299` → `7300`; only `7200` is unused); the other two
+  groups use 01-99, have no rollover and rely on the `UNIQUE` constraint on `students.student_no` plus manual
   admin override if they ever exceed 99. `noteImportedStudentNo()` is the inverse, used by the CSV
   import: it raises `last_seq` past an externally supplied ID so later generated IDs don't collide.
   Don't change the digit-math in either without re-reading DESIGN.md §5.
