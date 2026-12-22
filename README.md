@@ -8,8 +8,8 @@ original requirements.
 
 ## Requirements
 
-- PHP 8.0+ (the codebase uses `match` expressions and typed properties). The production VM
-  runs PHP 8.5. In production, use at least 8.5.12 / 8.4.27 / 8.3.36 / 8.2.35. Older releases
+- PHP 8.0+ (the codebase uses `match` expressions and typed properties). Production
+  and staging run PHP 8.5. On a public server, use at least 8.5.12 / 8.4.27 / 8.3.36 / 8.2.35. Older releases
   are open to the PHP2Shell remote code execution bugs (CVE-2026-109618, CVE-2026-109619), and
   PHP 8.1 and older get no fix.
 - MySQL/MariaDB with the `mysqli` extension.
@@ -86,8 +86,9 @@ The session cookie is marked `Secure` only over HTTPS, so login works on plain
 
 ## Production installation (Linux, nginx + PHP-FPM)
 
-The steps below match the production VM (Ubuntu, nginx, PHP-FPM, MySQL, app at `/opt/abhidham`).
-Substitute your own domain, paths and PHP version.
+The steps below match the current **staging** VM (Ubuntu, nginx, PHP-FPM, MySQL, app at
+`/opt/abhidham`), which was production until October 2026, and suit any Linux server. Production now
+runs on shared hosting (next section). Substitute your own domain, paths and PHP version.
 
 1. **Packages**: nginx, MySQL server, `php-fpm` and `php-mysql php-mbstring` (zlib, openssl and
    iconv are built in on Ubuntu's PHP), git, and certbot with its nginx plugin. Install only one
@@ -174,8 +175,9 @@ Substitute your own domain, paths and PHP version.
    0 * * * * /usr/bin/php /opt/abhidham/cron/clear_expired_otp.php >> /opt/abhidham/logs/clear_expired_otp.log 2>&1
    ```
    Create `logs/` and `backups/` first, owned by `www-data`.
-10. **Check from outside**: `curl -I https://<your domain>/` should return 200 with the four
-    security headers and a `Set-Cookie` showing `secure; HttpOnly; SameSite=Lax`.
+10. **Check from outside**: `curl -I https://<your domain>/checkin.php` should return 200 with the four
+    security headers and a `Set-Cookie` showing `secure; HttpOnly; SameSite=Lax`. (`/` itself
+    redirects to it with a 302 and no cookie while nothing is open.)
     `/README.md`, `/config.local.php`, `/backups/` and `/.git/config` should return 404. Then log in
     to `/admin/login.php` (the OTP email proves SMTP works) and run a manual backup from
     `/admin/backup.php`.
@@ -183,11 +185,12 @@ Substitute your own domain, paths and PHP version.
 
 ## Production installation (shared hosting, e.g. Hostinger hPanel)
 
-Shared hosting has no root, no nginx and no crontab command; the web server is LiteSpeed/Apache.
+This is how production runs. Shared hosting has no root, no nginx and no crontab command; the web
+server is LiteSpeed/Apache.
 The app needs no code changes, only:
 
 1. **PHP**: select 8.5 in the panel, then check that both the web PHP and the SSH/cron CLI
-   (`php -v`) report at least the version required on the VM. In the panel's PHP options: switch
+   (`php -v`) report at least the version listed under Requirements. In the panel's PHP options: switch
    `expose_php` and `display_errors` off, `log_errors` on with `error_log` in a folder outside
    `public_html`, lower `upload_max_filesize`/`post_max_size` to a few MB (the CSV import is the
    only upload), and raise `session.gc_maxlifetime` to 3600 so admin sessions aren't purged before
@@ -262,13 +265,13 @@ It can be reopened from the same page.
 
 The textbooks are free; students only confirm the address to ship them to.
 1. **Open it:** on `/admin/classes.php`, click เปิดยืนยันการรับหนังสือ on the class whose books are
-   going out. While any class is open, `/` shows the ยืนยันการรับหนังสือ menu. Students of that
-   class (their current ห้องเรียน) confirm on `/books.php`, once each per round (รอบ).
+   going out. While any class is open, every public page shows the ยืนยันการรับหนังสือ menu link
+   and `/` shows a card listing the open classes. Students of that class (their current ห้องเรียน) confirm on `/books.php`, once each per round (รอบ).
 2. **Follow progress:** `/admin/reports.php` → ยืนยันการรับหนังสือ tab shows the confirmed and
    not-yet-confirmed counts per class and round. Click a class (or one of its rounds) for its
    shipping list. The CSV export is the list for the shipping staff.
-3. **Close it:** click ปิดยืนยันการรับหนังสือ on the same page. The menu disappears; the report
-   and CSV stay available.
+3. **Close it:** click ปิดยืนยันการรับหนังสือ on the same page. The class leaves the card, and the
+   menu link disappears once no class is open; the report and CSV stay available.
 4. **Ship again to the same class (round 2, 3, ...):** with the round closed, click
    เปิดรอบใหม่ (รอบที่ N) on `/admin/classes.php` (shown once the current round has at least one
    confirmation). Every student of the class can confirm again; the form starts from their previous
@@ -325,10 +328,16 @@ Point Windows Task Scheduler (or cron on Linux) at both on whatever interval you
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   ```
 - Resetting test data (e.g. before a new round of testing): back up first, then delete, in this
-  FK-safe order, `checkins`, `promotions`, `students`, `student_id_sequences`, `sessions`,
+  FK-safe order, `checkins`, `book_confirmations`, `promotions`, `students`, `student_id_sequences`, `sessions`,
   `class_instances`, `batches` (and optionally `rate_limit_hits`, `backup_runs`). Use `DELETE`
   inside a transaction rather than `TRUNCATE` (which fails on FK-referenced tables), then reset
   `AUTO_INCREMENT = 1`. Admin accounts, permissions, `class_levels` and `app_settings` are kept.
+- Clearing only some students (e.g. to re-import them): back up first, then in one transaction delete
+  their `checkins`, `book_confirmations` and `promotions`, then the `students` rows, then fix
+  `student_id_sequences`, or new IDs continue from the deleted ones. Set `last_seq` to the count of the
+  highest ID left in the group, ignoring test IDs: its last 2 digits for พระ and the สิกขมานา/สามเณร/สามเณรี/แม่ชี
+  group (7104 → 4), its last 3 digits minus 200 for นาย/นาง/นางสาว/อื่นๆ (7299 → 99). Delete the row if
+  nobody is left. Skip `AUTO_INCREMENT`.
 - `scripts/normalize_whitespace.php` — one-off cleanup that applies the input whitespace rules
   (`includes/input.php`) to rows stored before those rules existed. Idempotent; back up first.
 - `scripts/normalize_addresses.php` — one-off cleanup that rewrites students' จังหวัด/อำเภอ/ตำบล to
@@ -341,8 +350,14 @@ Point Windows Task Scheduler (or cron on Linux) at both on whatever interval you
 
 ## Deploying
 
-Production runs the app as a git checkout of this repo, owned by the web server user
-(`www-data`), with `config.local.php`, `backups/` and `logs/` living only on the server. To deploy:
+Both servers run the app as a git checkout of this repo, with `config.local.php`, backups and logs
+living only on the server:
+- **Staging**, the Linux VM: the checkout is owned by the web server user (`www-data`).
+- **Production**, the shared hosting: the checkout is owned by the account user, so run the commands
+  below without `sudo -u www-data`, and run `chmod 600 config.local.php` after the pull. Auto-deploy is
+  off, so a push alone publishes nothing.
+
+To deploy, do steps 2-5 on staging first, check the result, then repeat them on production:
 
 1. Commit and push to `master`.
 2. On the server, back up first if the change touches data:
@@ -366,7 +381,8 @@ Pages link the stylesheet as `assets/style.css?v=<file mtime>` (`styleSheetHref(
 changes `style.css` reaches every browser at once (iOS Safari included); nobody needs to clear a
 cache. A new page must link it the same way.
 
-Migrations change the schema, so apply them as MySQL root, not the app's restricted user. nginx is
+Migrations change the schema, so apply them as MySQL root, not the app's restricted user (on shared
+hosting, the panel's database user can run them). nginx is
 an allowlist (see Production installation step 6): a deploy that adds a new top-level public `.php`
 page must also add it to the nginx regex and to `.htaccess` (shared hosting), or it will return 404. Check from outside with
 `curl -I https://<site>/<path>`; anything not on the allowlist should return 404.

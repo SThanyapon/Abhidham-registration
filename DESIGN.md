@@ -512,7 +512,7 @@ applicant free text can't run as a spreadsheet formula.
 
 Known limitation: MySQL's collation doesn't apply Thai leading-vowel ordering (e.g. แม่ชี sorts
 after สามเณร instead of by its consonant ม). Proper Thai collation would need PHP's `intl`
-extension, which the production VM doesn't have.
+extension, which the staging VM doesn't have.
 
 ### Feature 4 — Promotion
 Restricted to admins with feature 4 permission. Select approved students who passed the
@@ -602,8 +602,9 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
   Admin sessions expire after `ADMIN_IDLE_TIMEOUT_SECONDS` (1 hour) idle.
 - **CSV exports**: `csvSafe()` neutralises formula-leading values (CSV/Excel injection).
 - **Mail**: the SMTP client aborts instead of authenticating if STARTTLS fails.
-- **Deployment**: nginx serves an allowlist (`/`, the six public `.php` entry points,
-  `/admin/*.php`, `/assets/`) and returns 404 for everything else, so config (incl. `.bak` copies),
+- **Deployment**: the web server serves an allowlist (`/`, the six public `.php` entry points,
+  `/admin/*.php`, `/assets/`), through the repo's `.htaccess` in production (shared hosting) and the
+  nginx site config on the staging VM, and returns 404 for everything else, so config (incl. `.bak` copies),
   `includes/`, `cron/`, `scripts/`, `migrations/`, `backups/`, `logs/`, `.git` and the docs are
   unreachable. An earlier deny-list config missed `backups/`, so backups were downloadable by exact
   file name. Access logs showed no outside download before the switch (October 2026). `cron/` and
@@ -621,6 +622,7 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
 
 ```
 /
+├── .htaccess            -> web server allowlist + security headers for Apache/LiteSpeed (production)
 ├── config.local.php.example
 ├── config.php
 ├── schema.sql           -> full schema for a fresh install (includes every migration)
@@ -638,13 +640,13 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
 │   ├── otp.php
 │   ├── rate_limit.php
 │   ├── mailer.php          (minimal SMTP client)
-│   ├── student_id.php      (generateStudentNo(), see section 5)
+│   ├── student_id.php      (generateStudentNo(), noteImportedStudentNo(), see section 5)
 │   ├── attendance.php      (getAttendanceSummary(), see section 4.2)
 │   ├── backup.php          (runBackup())
 │   ├── input.php           (whitespace cleanup + name validation for user input)
 │   ├── student_validation.php (validateStudentFields(), shared by register/import/edit)
 │   ├── student_form.php    (studentChoiceField(), addressFields() + their scripts)
-│   ├── student_helpers.php (studentPrefix(), studentClassInstanceId())
+│   ├── student_helpers.php (studentPrefix(), formatAddressLines(), studentClassInstanceId())
 │   ├── public_nav.php      (publicNav(), bookConfirmationOpen(): the public pages' menu)
 │   └── date_helpers.php    (formatDateBEShort())
 ├── scripts/

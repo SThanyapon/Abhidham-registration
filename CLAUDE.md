@@ -64,7 +64,8 @@ on `/admin/schedule.php` (the จัดการตารางเรียน l
 Linux server (nginx allowlist + PHP-FPM, certbot, dedicated MySQL user, www-data cron, php.ini), the
 shared-hosting variant (hPanel database/cron, `.htaccess`, cron schedules in server time — often UTC;
 moving the site to another domain or changing the mail sender, which touch only the panel, the cron
-paths and `config.local.php`, never the code) and the deploy procedure (`git pull --ff-only` on the server).
+paths and `config.local.php`, never the code) and the deploy procedure (`git pull --ff-only` on the server). Production is the
+shared hosting (allowlist in `.htaccess`); the Linux VM (nginx) is staging. Deploy to staging first.
 
 ## Architecture
 
