@@ -50,6 +50,9 @@ php scripts/normalize_whitespace.php
 
 # One-off: rewrite students' จังหวัด/อำเภอ/ตำบล to the postcode JSON's spelling (dry run unless --apply)
 php scripts/normalize_addresses.php [--apply]
+
+# After regenerating assets/data/thai_postcodes.json: re-add our local postcodes (idempotent; only adds)
+php scripts/add_local_postcodes.php
 ```
 
 First-time setup requires copying `config.local.php.example` to `config.local.php` (gitignored) and

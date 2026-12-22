@@ -247,7 +247,8 @@ Mailing address (`addressFields()` in `includes/student_form.php`): first a radi
 (default) or อยู่ต่างประเทศ; captions are Thai only. In Thailand the student types the 5-digit
 postcode, then picks จังหวัด, อำเภอ/เขต and ตำบล/แขวง from dropdowns offering only that postcode's entries
 (`assets/data/thai_postcodes.json`, postcode → province → district → sub-districts, generated from the
-course's geography.json; some postcodes span two provinces), then types the street address last;
+course's geography.json plus the additions in `scripts/add_local_postcodes.php`; some postcodes span two
+provinces), then types the street address last;
 country is stored as ประเทศไทย. Public registration rejects a chain that isn't in the file. Abroad
 the order is ที่อยู่ (street address), เมือง (→ district), รัฐ (→ province), รหัสไปรษณีย์
 (letters/digits/spaces/dashes, up to 20), ประเทศ, all free text stored in the same columns (no
@@ -649,7 +650,8 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
 ├── scripts/
 │   ├── create_admin.php
 │   ├── normalize_whitespace.php  (one-off cleanup of rows stored before input.php)
-│   └── normalize_addresses.php   (one-off: จังหวัด/อำเภอ/ตำบล to the postcode data's spelling)
+│   ├── normalize_addresses.php   (one-off: จังหวัด/อำเภอ/ตำบล to the postcode data's spelling)
+│   └── add_local_postcodes.php   (local additions to thai_postcodes.json)
 ├── admin/
 │   ├── login.php
 │   ├── verify_otp.php

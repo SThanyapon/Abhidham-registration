@@ -146,7 +146,7 @@ Substitute your own domain, paths and PHP version.
    include fastcgi_params;
    ```
    Ubuntu's `nginx.conf` turns `gzip on` but compresses only HTML. To also compress the text assets
-   (the registration form's postcode lookup `assets/data/thai_postcodes.json` is ~257 KB, ~51 KB
+   (the registration form's postcode lookup `assets/data/thai_postcodes.json` is ~264 KB, ~52 KB
    gzipped), add `/etc/nginx/conf.d/gzip-assets.conf`:
    ```nginx
    gzip_types application/json text/css application/javascript text/javascript;
@@ -331,6 +331,9 @@ Point Windows Task Scheduler (or cron on Linux) at both on whatever interval you
   the postcode data's spelling (e.g. กรุงเทพฯ → กรุงเทพมหานคร), the same check the CSV import
   applies, and lists the addresses that don't fit their postcode. Dry run by default; `--apply`
   writes. Idempotent; back up first.
+- `scripts/add_local_postcodes.php` — adds our local postcode additions to
+  `assets/data/thai_postcodes.json`. Run it after regenerating that file, or after adding a line to its
+  list. Only adds, idempotent, doesn't touch the database.
 
 ## Deploying
 
@@ -440,11 +443,17 @@ one can brute-force an account:
   จังหวัด → อำเภอ → ตำบล) is a static snapshot generated from `geography.json` of
   [thailand-geography-json](https://github.com/thailand-geography-data/thailand-geography-json)
   (Thai postcodes, provinces, districts and sub-districts). To update it, download a newer
-  `geography.json` from there, regenerate the file in the same nested shape, re-apply the local
-  additions below and redeploy. Local additions (not in `geography.json`): 10230 → กรุงเทพมหานคร →
-  บึงกุ่ม → นวลจันทร์ (นวลจันทร์ is also under 10240); 10540 → สมุทรปราการ → บางเสาธง →
-  ศีรษะจรเข้น้อย (also under 10570). Public
-  registration rejects any combination that isn't in it.
+  `geography.json` from there, regenerate the file in the same nested shape, run
+  `php scripts/add_local_postcodes.php` and redeploy. Public registration rejects any combination
+  that isn't in the file.
+  - **Local additions** (not in `geography.json`) are listed in `scripts/add_local_postcodes.php`: a few
+    added on request, plus the postcodes for 143 ตำบล from Thailand Post's list (PDF, May 2561). They
+    are added next to the existing postcodes, so both are accepted.
+  - **Split ตำบล:** Thailand Post gives some หมู่ a different postcode. The form doesn't check หมู่, so it
+    accepts either postcode for the whole ตำบล.
+  - **Left out on purpose:** 9 ตำบล where that list looks older than our data: บางเกลือ, บางวัว, บางสมัคร and
+    หอมศีล in บางปะกง (24180 here, 24130 there), and โคกสูง, จอหอ, ตลาด, บ้านโพธิ์ and หนองไข่น้ำ in
+    เมืองนครราชสีมา (30310 here, 30000 there). Postcodes for a single building or site are left out too.
 - Sorting Thai names/prefixes in the admin report uses MySQL's collation, which doesn't apply Thai
   leading-vowel ordering (e.g. แม่ชี sorts after สามเณร). Proper Thai sorting would need PHP's
   `intl` extension.
