@@ -743,6 +743,13 @@ cron/Task Scheduler entry. Restore with `gunzip -c <file>.sql.gz | mysql <db nam
     spellings to the data's and skips rows that don't fit.
   - Blank parts stay allowed for older files.
   - `scripts/normalize_addresses.php` fixed rows imported earlier.
+- **Local postcode additions (December 2026)** — geography.json lacks some valid postcodes, and public
+  registration rejects any combination that isn't in the postcode data.
+  - Additions (some on request, most from Thailand Post's list of May 2561) sit next to the existing
+    postcodes, so both are accepted. หมู่ isn't checked, so a ตำบล split between two postcodes accepts
+    either one.
+  - They are kept in `scripts/add_local_postcodes.php`, which re-applies them after the JSON is
+    regenerated. README.md lists the 9 ตำบล left out on purpose.
 - **Two-column dashboard** — the admin dashboard's feature cards are a fixed two-column grid
   (one column on phones) instead of an auto-fill grid.
 - **Admin account management** — Feature 0 originally only created admins. It now also resets

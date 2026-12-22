@@ -51,7 +51,8 @@ php scripts/normalize_whitespace.php
 # One-off: rewrite students' จังหวัด/อำเภอ/ตำบล to the postcode JSON's spelling (dry run unless --apply)
 php scripts/normalize_addresses.php [--apply]
 
-# After regenerating assets/data/thai_postcodes.json: re-add our local postcodes (idempotent; only adds)
+# After regenerating assets/data/thai_postcodes.json, or adding a line to the script's LOCAL_POSTCODES:
+# add our local postcodes to the JSON (idempotent; only adds)
 php scripts/add_local_postcodes.php
 ```
 
@@ -173,6 +174,8 @@ Every "ลงทะเบียนเลย" (the registration card's link and t
   `register.php` passes `true`, which makes the Google-Form fields (the address parts, LINE
   name/ID, choices, study reason) mandatory and checks a Thai postcode → จังหวัด → อำเภอ → ตำบล chain
   against `thaiPostcodes()` (`assets/data/thai_postcodes.json`) — older/imported students lack them.
+  To accept another postcode, add a line to `LOCAL_POSTCODES` in `scripts/add_local_postcodes.php` and
+  run it; never hand-edit the JSON, or the change is lost when the file is regenerated.
   `studentResidence()` decides Thailand (country forced to `COUNTRY_THAILAND`, 5-digit postcode) vs
   abroad (free-text country/state/city/postcode, no sub-district). The three callers
   build their INSERT/UPDATE from `STUDENT_DETAIL_COLUMNS` + `studentDetailParams()`, so a new
